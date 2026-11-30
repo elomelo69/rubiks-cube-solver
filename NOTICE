@@ -1,0 +1,38 @@
+two-phase 2.0.0: a Kociemba two-phase solver for the 3x3x3, its tables built at run time.
+
+Derived from:
+
+cubejs 1.3.2 (https://github.com/ldez/cubejs)
+  licence    MIT
+  copyright  Copyright (c) 2013-2017 Petri Lehtinen; Copyright (c) 2018 Ludovic Fernandez
+  used       src/cube.coffee's cubie model and face turns (cube.mjs, unchanged), and src/solve.coffee's phase-1
+             coordinates, move tables and pruning tables (solver.mjs), ported to ES modules on typed arrays
+
+Added here:
+
+  phase-2 move tables and breadth-first pruning tables over the full corner permutation, the full UD-edge
+  permutation and the slice permutation (solver.mjs, init()), a node-budgeted search driver that keeps the
+  shortest solution it finds, and a rewrite pass that merges and cancels moves (solver.mjs, cleanup()).
+
+cubejs's licence, word for word:
+
+Copyright (c) 2013-2017 Petri Lehtinen <petri@digip.org>
+Copyright (c) 2018 Ludovic Fernandez
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
