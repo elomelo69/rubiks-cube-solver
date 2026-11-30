@@ -11,8 +11,8 @@ import { init, solveSet } from './solver.mjs';
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-/** Search nodes an instance may spend: 6M on the cube, 3M on its inverse. */
-const NODES = 6_000_000;
+/** Search nodes an instance may spend: 40M on the cube, 20M on its inverse. */
+const NODES = 40_000_000;
 
 init();
 
@@ -21,7 +21,7 @@ for (const id of readdirSync(I).sort()) {
   const cube = Cube.fromFacelets(text);
   let moves = null;
   if (cube !== null) {
-    moves = solveSet(cube, { maxLength: 21, budget: NODES }).moves;
+    moves = solveSet(cube, { maxLength: 20, budget: NODES }).moves;
   }
   mkdirSync(join(O, id), { recursive: true });
   writeFileSync(join(O, id, 'solution.txt'), moves === null ? '\n' : moves.map(moveName).join(' ') + '\n');
