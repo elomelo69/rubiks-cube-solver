@@ -330,6 +330,30 @@ export function init() {
     return T.ep8Move[e8 * 10 + m] * N_SLICE2 + T.spMove[sp * 10 + m];
   }, MOVES2);
 
+  // Cubie-level move tables: for every move, the source position and orientation delta of every slot, so the search
+  // turns the cube with table reads in reused buffers (Cube.turn composes BASIC and allocates, far too slow here).
+  const MOD3 = Int8Array.from([0, 1, 2, 0, 1, 2]);
+  const MOD2 = Int8Array.from([0, 1, 0, 1]);
+  T.MOD3 = MOD3;
+  T.MOD2 = MOD2;
+  T.cpSrc = new Int8Array(18 * 8);
+  T.coAdd = new Int8Array(18 * 8);
+  T.epSrc = new Int8Array(18 * 12);
+  T.eoAdd = new Int8Array(18 * 12);
+  for (let m = 0; m < 18; m++) {
+    const c = new Cube();
+    const face = BASIC[(m / 3) | 0];
+    for (let k = 0; k <= m % 3; k++) c.cornerMultiply(face).edgeMultiply(face);
+    for (let to = 0; to < 8; to++) {
+      T.cpSrc[m * 8 + to] = c.cp[to];
+      T.coAdd[m * 8 + to] = c.co[to];
+    }
+    for (let to = 0; to < 12; to++) {
+      T.epSrc[m * 12 + to] = c.ep[to];
+      T.eoAdd[m * 12 + to] = c.eo[to];
+    }
+  }
+
   T.ready = true;
 }
 
@@ -339,33 +363,31 @@ const faceOf = (m) => (m / 3) | 0;
 const opposite = (face) => (face + 3) % 6;
 const inverse = (m) => (m % 3 === 1 ? m : m % 3 === 0 ? m + 2 : m - 2);
 
+/** Whether `moves` really solves `cube` (an independent replay through Cube, never the search's own state). */
+const solves = (cube, moves) => cube.clone().apply(moves).isSolved();
+
 /** Rewrites a solution into a shorter or equal one by merging same-face moves and cancelling across opposite faces. */
 export function cleanup(moves) {
-  let out = moves.slice();
+  const out = moves.slice();
   let changed = true;
   while (changed) {
     changed = false;
-    for (let i = 0; i < out.length - 1; i++) {
-      if (faceOf(out[i]) === faceOf(out[i + 1])) {
-        const q = ((out[i] % 3 === 1 ? 2 : out[i] % 3 === 0 ? 1 : 3) + (out[i + 1] % 3 === 1 ? 2 : out[i + 1] % 3 === 0 ? 1 : 3)) % 4;
-        const face = faceOf(out[i]);
+    for (let i = 0; i + 1 < out.length; i++) {
+      const fa = faceOf(out[i]);
+      const fb = faceOf(out[i + 1]);
+      if (fa === fb) {
+        // Two turns of one face add up: quarter 1, half 2, counter-quarter 3, modulo four.
+        const q = (quarter(out[i]) + quarter(out[i + 1])) % 4;
         if (q === 0) out.splice(i, 2);
-        else out.splice(i, 2, face * 3 + (q === 2 ? 1 : q === 1 ? 0 : 2));
+        else out.splice(i, 2, withQuarter(fa, q));
         changed = true;
         break;
       }
-      if (i + 2 < out.length && faceOf(out[i]) === faceOf(out[i + 2]) && faceOf(out[i]) !== faceOf(out[i + 1]) && faceOf(out[i + 1]) === opposite(faceOf(out[i]))) {
-        // A B A  with A and B on opposite faces  ==  A2 B  (they commute).
-        const a = out[i];
-        const b = out[i + 1];
-        const a2 = faceOf(a) * 3 + 1;
-        out.splice(i, 3, a2, b);
-        changed = true;
-        break;
-      }
-      if (i + 2 < out.length && out[i] === inverse(out[i + 2]) && faceOf(out[i + 1]) === opposite(faceOf(out[i]))) {
-        // A B A'  ==  B  (they commute).
-        out.splice(i, 3, out[i + 1]);
+      // A B A on opposite faces: they commute, so the two A's add up (to nothing when they cancel).
+      if (i + 2 < out.length && fa === faceOf(out[i + 2]) && fb === opposite(fa)) {
+        const q = (quarter(out[i]) + quarter(out[i + 2])) % 4;
+        if (q === 0) out.splice(i, 3, out[i + 1]);
+        else out.splice(i, 3, withQuarter(fa, q), out[i + 1]);
         changed = true;
         break;
       }
@@ -373,6 +395,11 @@ export function cleanup(moves) {
   }
   return out;
 }
+
+/** A turn's size in quarter turns: 1, 2 (half) or 3. */
+const quarter = (m) => (m % 3 === 0 ? 1 : m % 3 === 1 ? 2 : 3);
+/** The move of `face` of `q` quarter turns. */
+const withQuarter = (face, q) => face * 3 + (q === 1 ? 0 : q === 2 ? 1 : 2);
 
 // ---------------------------------------------------------------- the search
 
@@ -418,7 +445,30 @@ export function solve(cube, { maxLength = 22, budget = 12_000_000 } = {}) {
     return false;
   }
 
-  const work = base.clone();
+  // Turning the cube for a leaf: a table-driven turn into reused buffers, since Cube.turn composes BASIC and allocates
+  // two arrays per multiply. Only leaves that land in G1 are replayed, so this stays off the hot path.
+  const CP_SRC = T.cpSrc, CO_ADD = T.coAdd, EP_SRC = T.epSrc, EO_ADD = T.eoAdd, MOD3 = T.MOD3, MOD2 = T.MOD2;
+  const baseCp = Int8Array.from(base.cp), baseCo = Int8Array.from(base.co);
+  const baseEp = Int8Array.from(base.ep), baseEo = Int8Array.from(base.eo);
+  const stA = [new Int8Array(8), new Int8Array(8), new Int8Array(12), new Int8Array(12)];
+  const stB = [new Int8Array(8), new Int8Array(8), new Int8Array(12), new Int8Array(12)];
+  /** Writes the cube s turned by move m into d (each {cp, co, ep, eo} in that order). */
+  const turnInto = (s, d, m) => {
+    const sc = s[0], so = s[1], se = s[2], sx = s[3];
+    const dc = d[0], dq = d[1], de = d[2], dx = d[3];
+    const o8 = m * 8, o12 = m * 12;
+    for (let to = 0; to < 8; to++) {
+      const f = CP_SRC[o8 + to];
+      dc[to] = sc[f];
+      dq[to] = MOD3[so[f] + CO_ADD[o8 + to]];
+    }
+    for (let to = 0; to < 12; to++) {
+      const f = EP_SRC[o12 + to];
+      de[to] = se[f];
+      dx[to] = MOD2[sx[f] + EO_ADD[o12 + to]];
+    }
+  };
+  const tail = new Int8Array(4);
 
   function phase1(depth, togo, flip, twist, slice, last) {
     if (++spent >= budget) {
@@ -427,27 +477,40 @@ export function solve(cube, { maxLength = 22, budget = 12_000_000 } = {}) {
     }
     if (togo === 0) {
       if (dist1(flip, twist, slice) !== 0) return;
-      // The phase-1 path is a solution to the subgroup; finish it in phase 2.
-      work.cp = base.cp.slice();
-      work.ep = base.ep.slice();
-      work.co = base.co.slice();
-      work.eo = base.eo.slice();
-      for (let i = 0; i < depth; i++) work.turn(path[i]);
-      const cp = permIndex(work.cp, 8);
-      const ep8 = permIndex(work.ep, 8);
-      const tail = [work.ep[8] - 8, work.ep[9] - 8, work.ep[10] - 8, work.ep[11] - 8];
-      const sp = permIndex(tail, 4);
+      // The phase-1 path is a solution to the subgroup: replay it once, then finish it in phase 2.
+      stA[0].set(baseCp);
+      stA[1].set(baseCo);
+      stA[2].set(baseEp);
+      stA[3].set(baseEo);
+      let src = stA;
+      let dst = stB;
+      for (let i = 0; i < depth; i++) {
+        turnInto(src, dst, path[i]);
+        const sw = src;
+        src = dst;
+        dst = sw;
+      }
+      const cpI = permIndex(src[0], 8);
+      const ep8I = permIndex(src[2], 8);
+      tail[0] = src[2][8] - 8;
+      tail[1] = src[2][9] - 8;
+      tail[2] = src[2][10] - 8;
+      tail[3] = src[2][11] - 8;
+      const spI = permIndex(tail, 4);
       const lastFace = depth === 0 ? 6 : faceOf(path[depth - 1]);
-      for (let d2 = dist2(cp, ep8, sp); depth + d2 < bestLen; d2++) {
-        if (phase2(0, d2, cp, ep8, sp, lastFace)) {
+      for (let d2 = dist2(cpI, ep8I, spI); depth + d2 < bestLen; d2++) {
+        if (phase2(0, d2, cpI, ep8I, spI, lastFace)) {
           const out = [];
           for (let i = 0; i < depth; i++) out.push(path[i]);
           for (let i = 0; i < d2; i++) out.push(p2path[i]);
-          const shorter = cleanup(out);
-          const candidate = shorter.length <= out.length ? shorter : out;
-          if (candidate.length < bestLen) {
-            best = candidate;
-            bestLen = candidate.length;
+          if (out.length < bestLen) {
+            // A rewrite may only replace the incumbent when it still solves the original cube.
+            const shorter = cleanup(out);
+            let candidate = shorter.length <= out.length && solves(cube, shorter) ? shorter : out;
+            if (candidate.length < bestLen) {
+              best = candidate;
+              bestLen = candidate.length;
+            }
           }
           break;
         }
@@ -507,10 +570,12 @@ export function invertMoves(moves) {
 }
 
 /**
- * The shorter of the best solution found for `cube` and the best found for its inverse (half the budget), with a
- * wider second pass if neither found anything. {moves, nodes}. Every budget is counted in nodes, never the clock.
+ * The shorter of the best solution found for `cube` and the best found for its inverse (half the budget), with a wider
+ * second pass if neither found anything. One long run beats restarting with a tighter cap: the run shrinks its own
+ * length bound as it finds solutions, so the work already done is never thrown away (measured on the practice set).
+ * {moves, nodes}. Every budget is counted in nodes, never the clock.
  */
-export function solveSet(cube, { maxLength = 22, budget = 4_500_000 } = {}) {
+export function solveSet(cube, { maxLength = 21, budget = 12_000_000 } = {}) {
   const direct = solve(cube, { maxLength, budget });
   let best = direct.moves;
   let nodes = direct.nodes;
@@ -521,7 +586,7 @@ export function solveSet(cube, { maxLength = 22, budget = 4_500_000 } = {}) {
     if (best === null || inverse.length < best.length) best = inverse;
   }
   if (best === null) {
-    const wider = solve(cube, { maxLength: 26, budget: 4_000_000 });
+    const wider = solve(cube, { maxLength: maxLength + 5, budget: 4_000_000 });
     nodes += wider.nodes;
     best = wider.moves;
   }
