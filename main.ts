@@ -11,8 +11,8 @@ import { init, solveSet } from './solver.mjs';
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-/** Search nodes an instance may spend: 40M on the cube, 20M on its inverse. */
-const NODES = 40_000_000;
+/** Search nodes an instance may spend: 25M on the cube, 12.5M on its inverse. */
+const NODES = 25_000_000;
 
 init();
 

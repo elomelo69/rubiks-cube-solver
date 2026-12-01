@@ -277,6 +277,14 @@ export function init() {
     return T.flip[flip * 18 + m] * N_SLICE1 + ((T.FRtoBR[slice * 24 * 18 + m] / 24) | 0);
   }, all);
 
+  // A third bound over the pair the two slice tables do not see: corner orientation with edge orientation. Its
+  // distances are independent of where the slice edges are, so it prunes phase-1 moves the slice tables allow.
+  T.twistFlip = bfs(N_FLIP * N_TWIST, (i, m) => {
+    const flip = (i / N_TWIST) | 0;
+    const twist = i % N_TWIST;
+    return T.flip[flip * 18 + m] * N_TWIST + T.twist[twist * 18 + m];
+  }, all);
+
   // Phase-2 move tables over the full corner permutation, the full UD-edge permutation and the slice permutation.
   T.cpMove = new Uint16Array(N_CP * 10);
   T.ep8Move = new Uint16Array(N_EP8 * 10);
@@ -423,7 +431,11 @@ export function solve(cube, { maxLength = 22, budget = 12_000_000 } = {}) {
   let stop = false;
 
   const dist1 = (flip, twist, slice) =>
-    Math.max(T.sliceFlip[N_SLICE1 * flip + slice], T.sliceTwist[N_SLICE1 * twist + slice]);
+    Math.max(
+      T.sliceFlip[N_SLICE1 * flip + slice],
+      T.sliceTwist[N_SLICE1 * twist + slice],
+      T.twistFlip[N_TWIST * flip + twist],
+    );
   const dist2 = (cp, ep8, sp) =>
     Math.max(T.cpSp[cp * N_SLICE2 + sp], T.ep8Sp[ep8 * N_SLICE2 + sp]);
 
@@ -579,7 +591,9 @@ export function solveSet(cube, { maxLength = 21, budget = 12_000_000 } = {}) {
   const direct = solve(cube, { maxLength, budget });
   let best = direct.moves;
   let nodes = direct.nodes;
-  const through = solve(invert(cube), { maxLength, budget: Math.floor(budget / 2) });
+  // The inverse pass aims one move under what the direct pass found, so it can only ever improve it.
+  const inverseCap = best === null ? maxLength : Math.max(12, best.length - 1);
+  const through = solve(invert(cube), { maxLength: inverseCap, budget: Math.floor(budget / 2) });
   nodes += through.nodes;
   if (through.moves !== null) {
     const inverse = invertMoves(through.moves);
